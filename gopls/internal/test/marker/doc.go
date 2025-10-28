@@ -209,7 +209,9 @@ Here is the list of supported action markers:
 
   - hover(src, dst location, sm stringMatcher): performs a textDocument/hover
     at the src location, and checks that the result is the dst location, with
-    matching hover content.
+    matching hover content. Be careful to avoid self-satisfying hover markers:
+    if the hover content literally includes the marker comment itself,
+    it will always contain the expected string! A backslash escape may help.
 
   - hovererr(src, sm stringMatcher): performs a textDocument/hover at the src
     location, and checks that the error matches the given stringMatcher.
@@ -300,6 +302,9 @@ Here is the list of supported action markers:
   - token(location, tokenType, mod): makes a textDocument/semanticTokens/range
     request at the given location, and asserts that the result includes
     exactly one token with the given token type and modifier string.
+
+  - typedef(src, want ...location): performs a textDocument/typeDefinition request
+    at the src location, and checks that the results equals want.
 
   - workspacesymbol(query, golden): makes a workspace/symbol request for the
     given query, formats the response with one symbol per line, and compares

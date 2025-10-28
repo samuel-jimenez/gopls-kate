@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/token"
 	"go/types"
 
 	"golang.org/x/tools/go/ast/astutil"
@@ -21,6 +20,7 @@ import (
 	"golang.org/x/tools/gopls/internal/util/bug"
 	"golang.org/x/tools/gopls/internal/util/moremaps"
 	"golang.org/x/tools/gopls/internal/util/safetoken"
+	internalastutil "golang.org/x/tools/internal/astutil"
 	"golang.org/x/tools/internal/event"
 	"golang.org/x/tools/internal/typesinternal"
 )
@@ -38,23 +38,18 @@ func PrepareCallHierarchy(ctx context.Context, snapshot *cache.Snapshot, fh file
 	if err != nil {
 		return nil, err
 	}
-
-	_, obj, _ := referencedObject(pkg, pgf, pos)
-	if obj == nil {
-		return nil, nil
+	// TODO(hxjiang): replace PrepareCallHierarchy's input position with range.
+	obj, err := callHierarchyFuncAtPos(pkg.TypesInfo(), pgf, internalastutil.RangeOf(pos, pos))
+	if err != nil {
+		return nil, err
 	}
-
-	if _, ok := obj.Type().Underlying().(*types.Signature); !ok {
-		return nil, nil
-	}
-
 	declLoc, err := ObjectLocation(ctx, pkg.FileSet(), snapshot, obj)
 	if err != nil {
 		return nil, err
 	}
 	rng := declLoc.Range
 
-	callHierarchyItem := protocol.CallHierarchyItem{
+	return []protocol.CallHierarchyItem{{
 		Name:           obj.Name(),
 		Kind:           protocol.Function,
 		Tags:           []protocol.SymbolTag{},
@@ -62,8 +57,7 @@ func PrepareCallHierarchy(ctx context.Context, snapshot *cache.Snapshot, fh file
 		URI:            declLoc.URI,
 		Range:          rng,
 		SelectionRange: rng,
-	}
-	return []protocol.CallHierarchyItem{callHierarchyItem}, nil
+	}}, nil
 }
 
 // IncomingCalls returns an array of CallHierarchyIncomingCall for a file and the position within the file.
@@ -201,18 +195,12 @@ func OutgoingCalls(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle
 	if err != nil {
 		return nil, err
 	}
-
-	_, obj, _ := referencedObject(pkg, pgf, pos)
-	if obj == nil {
-		return nil, nil
+	obj, err := callHierarchyFuncAtPos(pkg.TypesInfo(), pgf, internalastutil.RangeOf(pos, pos))
+	if err != nil {
+		return nil, err
 	}
-
-	if _, ok := obj.Type().Underlying().(*types.Signature); !ok {
-		return nil, nil
-	}
-
 	if isBuiltin(obj) {
-		return nil, nil // built-ins have no position
+		return nil, nil // built-in functions have no outgoing calls
 	}
 
 	declFile := pkg.FileSet().File(obj.Pos())
@@ -243,13 +231,9 @@ func OutgoingCalls(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle
 		// return nil, bug.Errorf("failed to find declaration for %v", obj)
 	}
 
-	type callRange struct {
-		start, end token.Pos
-	}
-
 	// Find calls to known functions/methods,
 	// including interface methods, and built-ins.
-	var callRanges []callRange
+	var callRanges []internalastutil.Range
 	for n := range ast.Preorder(declNode) {
 		if call, ok := n.(*ast.CallExpr); ok {
 			callee := typeutil.Callee(pkg.TypesInfo(), call)
@@ -261,19 +245,16 @@ func OutgoingCalls(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle
 					continue
 				}
 				id := typesinternal.UsedIdent(pkg.TypesInfo(), call.Fun)
-				callRanges = append(callRanges, callRange{
-					start: id.NamePos,
-					end:   call.Lparen,
-				})
+				callRanges = append(callRanges, internalastutil.RangeOf(id.Pos(), id.End()))
 			}
 		}
 	}
 
 	outgoingCalls := make(map[protocol.Location]*protocol.CallHierarchyOutgoingCall)
 	for _, callRange := range callRanges {
-		_, obj, _ := referencedObject(declPkg, declPGF, callRange.start)
-		if obj == nil {
-			continue
+		obj, err := callHierarchyFuncAtPos(declPkg.TypesInfo(), declPGF, callRange)
+		if err != nil {
+			continue // ignore
 		}
 
 		loc, err := ObjectLocation(ctx, declPkg.FileSet(), snapshot, obj)
@@ -297,7 +278,7 @@ func OutgoingCalls(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle
 			outgoingCalls[loc] = outgoingCall
 		}
 
-		rng, err := declPGF.PosRange(callRange.start, callRange.end)
+		rng, err := declPGF.PosRange(callRange.Pos(), callRange.End())
 		if err != nil {
 			return nil, err
 		}
@@ -317,4 +298,25 @@ func callHierarchyItemDetail(obj types.Object, loc protocol.Location) string {
 		detail = fmt.Sprintf("%s • %s", obj.Pkg().Path(), detail)
 	}
 	return detail
+}
+
+// callHierarchyFuncAtPos returns the function symbol (Func or Builtin) referred
+// to by the identifier at the specified range.
+func callHierarchyFuncAtPos(info *types.Info, pgf *parsego.File, rng internalastutil.Range) (types.Object, error) {
+	cur, ok := pgf.Cursor.FindByPos(rng.Pos(), rng.End())
+	if !ok {
+		return nil, fmt.Errorf("no enclosing syntax") // can't happen
+	}
+	id, ok := cur.Node().(*ast.Ident)
+	if !ok {
+		return nil, fmt.Errorf("identifier not found")
+	}
+	switch obj := info.ObjectOf(id).(type) {
+	case *types.Func, *types.Builtin:
+		return obj, nil
+	case nil:
+		return nil, fmt.Errorf("no symbol here")
+	default:
+		return nil, fmt.Errorf("%s is not a function", obj.Name())
+	}
 }

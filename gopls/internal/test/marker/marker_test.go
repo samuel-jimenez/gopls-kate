@@ -377,14 +377,6 @@ func (mark marker) mapper() *protocol.Mapper {
 	return mapper
 }
 
-// error reports an error with a prefix indicating the position of the marker
-// note.
-func (mark marker) error(args ...any) {
-	mark.T().Helper()
-	msg := fmt.Sprint(args...)
-	mark.T().Errorf("%s: %s", mark.run.fmtPos(mark.note.Pos), msg)
-}
-
 // errorf reports a formatted error with a prefix indicating the position of
 // the marker note.
 //
@@ -442,7 +434,7 @@ func valueMarkerFunc(fn any) func(marker) {
 		args := append([]any{mark}, mark.note.Args[1:]...)
 		argValues, err := convertArgs(mark, ftype, args)
 		if err != nil {
-			mark.error(err)
+			mark.errorf("%v", err)
 			return
 		}
 		results := reflect.ValueOf(fn).Call(argValues)
@@ -485,7 +477,7 @@ func actionMarkerFunc(fn any, allowedNames ...string) func(marker) {
 		args := append([]any{mark}, mark.note.Args...)
 		argValues, err := convertArgs(mark, ftype, args)
 		if err != nil {
-			mark.error(err)
+			mark.errorf("%v", err)
 			return
 		}
 		reflect.ValueOf(fn).Call(argValues)
@@ -1723,11 +1715,16 @@ func defMarker(mark marker, loc protocol.Location, want ...protocol.Location) {
 	}
 }
 
-func typedefMarker(mark marker, src, dst protocol.Location) {
-	got := mark.run.env.FirstTypeDefinition(src)
-	if got != dst {
-		mark.errorf("type definition location does not match:\n\tgot: %s\n\twant %s",
-			mark.run.fmtLoc(got), mark.run.fmtLoc(dst))
+func typedefMarker(mark marker, loc protocol.Location, want ...protocol.Location) {
+	env := mark.run.env
+	got, err := env.Editor.TypeDefinitions(env.Ctx, loc)
+	if err != nil {
+		mark.errorf("typeDefinition request failed: %v", err)
+		return
+	}
+
+	if err := compareLocations(mark, got, want); err != nil {
+		mark.errorf("typedef failed: %v", err)
 	}
 }
 
@@ -1866,6 +1863,15 @@ func hoverMarker(mark marker, src, dst protocol.Location, sc stringMatcher) {
 	gotMD := ""
 	if content != nil {
 		gotMD = content.Value
+
+		// Normalize the absolute path for cross-platform consistency before
+		// replacement. This ensures Windows paths (e.g., "C:/...") become
+		// "/C:/..." to match Unix-like paths.
+		abs := mark.run.env.Sandbox.Workdir.RootURI().Path()
+		if protocol.IsWindowsDrivePath(abs) {
+			abs = "/" + abs
+		}
+		gotMD = strings.ReplaceAll(gotMD, filepath.ToSlash(abs), "$WORKDIR")
 	}
 	sc.check(mark, gotMD)
 }
