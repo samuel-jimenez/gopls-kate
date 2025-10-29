@@ -23,6 +23,7 @@ func (s *server) DocumentHighlight(ctx context.Context, params *protocol.Documen
 	if err != nil {
 		return nil, err
 	}
+
 	defer release()
 
 	switch snapshot.FileKind(fh) {
@@ -33,6 +34,7 @@ func (s *server) DocumentHighlight(ctx context.Context, params *protocol.Documen
 		if err != nil {
 			event.Error(ctx, "no highlight", err)
 		}
+
 		return rngs, nil
 	}
 	return nil, nil // empty result

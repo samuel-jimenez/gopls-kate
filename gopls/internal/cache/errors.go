@@ -32,7 +32,7 @@ import (
 
 // goPackagesErrorDiagnostics translates the given go/packages Error into a
 // diagnostic, using the provided metadata and filesource.
-//
+
 // The slice of diagnostics may be empty.
 func goPackagesErrorDiagnostics(ctx context.Context, e packages.Error, mp *metadata.Package, fs file.Source) ([]*Diagnostic, error) {
 	if diag, err := parseGoListImportCycleError(ctx, e, mp, fs); err != nil {
@@ -67,7 +67,6 @@ func goPackagesErrorDiagnostics(ctx context.Context, e packages.Error, mp *metad
 			},
 		}, nil
 	}()
-
 	// TODO(rfindley): in some cases the go command outputs invalid spans, for
 	// example (from TestGoListErrors):
 	//
@@ -125,8 +124,10 @@ func parseErrorDiagnostics(pkg *syntaxPackage, errList scanner.ErrorList) ([]*Di
 	}}, nil
 }
 
-var importErrorRe = regexp.MustCompile(`could not import ([^\s]+)`)
-var unsupportedFeatureRe = regexp.MustCompile(`.*require.* go(\d+\.\d+) or later`)
+var (
+	importErrorRe        = regexp.MustCompile(`could not import ([^\s]+)`)
+	unsupportedFeatureRe = regexp.MustCompile(`.*require.* go(\d+\.\d+) or later`)
+)
 
 func goGetQuickFixes(haveModule bool, uri protocol.DocumentURI, pkg string) []SuggestedFix {
 	// Go get only supports module mode for now.
