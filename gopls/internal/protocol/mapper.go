@@ -146,9 +146,9 @@ func (m *Mapper) LineCol8Position(line, col8 int) (Position, error) {
 
 	// Validate column.
 	if end > len(m.Content) {
-		return Position{}, fmt.Errorf("column is beyond end of file")
+		return Position{}, fmt.Errorf("column %d:%d is beyond end of file", line, col8)
 	} else if line0+1 < len(m.lineStart) && end >= m.lineStart[line0+1] {
-		return Position{}, fmt.Errorf("column is beyond end of line")
+		return Position{}, fmt.Errorf("column %d:%d is beyond end of line: [%d,%d] ", line, col8, len(m.lineStart), end)
 	}
 
 	char := UTF16Len(m.Content[start:end])
@@ -268,7 +268,7 @@ func (m *Mapper) PositionOffset(p Position) (int, error) {
 
 	// Validate line number.
 	if p.Line > uint32(len(m.lineStart)) {
-		return 0, fmt.Errorf("line number %d out of range 0-%d", p.Line, len(m.lineStart))
+		return 0, fmt.Errorf("line number %d out of range 1-%d", p.Line+1, len(m.lineStart)+1)
 	} else if p.Line == uint32(len(m.lineStart)) {
 		if p.Character == 0 {
 			return len(m.Content), nil // EOF
@@ -278,16 +278,15 @@ func (m *Mapper) PositionOffset(p Position) (int, error) {
 
 	offset := m.lineStart[p.Line]
 	content := m.Content[offset:] // rest of file from start of enclosing line
-
 	// Advance bytes up to the required number of UTF-16 codes.
 	col8 := 0
 	for col16 := 0; col16 < int(p.Character); col16++ {
 		r, sz := utf8.DecodeRune(content)
 		if sz == 0 {
-			return 0, fmt.Errorf("column is beyond end of file")
+			return 0, fmt.Errorf("column is beyond end of file (%d:%d)", p.Line+1, p.Character+1)
 		}
 		if r == '\n' {
-			return 0, fmt.Errorf("column is beyond end of line")
+			return 0, fmt.Errorf("column is beyond end of line (%d:%d) %s", p.Line+1, p.Character+1)
 		}
 		if sz == 1 && r == utf8.RuneError {
 			return 0, fmt.Errorf("buffer contains invalid UTF-8 text")
